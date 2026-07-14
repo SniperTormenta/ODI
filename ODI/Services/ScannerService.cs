@@ -21,7 +21,7 @@ namespace ODI.Services
         public static List<SoftwareItem> ScanDirectory(string rootPath, bool includeSubdirectories)
         {
             var results = new List<SoftwareItem>();
-            var extensions = new[] { ".exe", ".msi" };
+            var extensions = new[] { ".exe", ".msi", ".inf" };
             var searchOption = includeSubdirectories ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
 
             try
@@ -75,7 +75,7 @@ namespace ODI.Services
         /// </summary>
         public static SoftwareItem ProcessSingleFile(string file)
         {
-            var extensions = new[] { ".exe", ".msi" };
+            var extensions = new[] { ".exe", ".msi", ".inf" };
             if (!extensions.Contains(Path.GetExtension(file).ToLower()))
                 return null;
 
@@ -121,6 +121,9 @@ namespace ODI.Services
 
             if (ext == ".msi")
                 return "MSI";
+            
+            if (ext == ".inf")
+                return "INF";
 
             if (versionInfo == null)
             {
@@ -170,6 +173,8 @@ namespace ODI.Services
                     return "/s /v\"/qn\"";
                 case "WiX":
                     return "/quiet /norestart";
+                case "INF":
+                    return "/install";
                 default:
                     return "";
             }

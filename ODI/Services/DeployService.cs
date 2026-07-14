@@ -49,7 +49,7 @@ namespace ODI.Services
         /// <summary>
         /// Установить одну программу асинхронно.
         /// </summary>
-        public static async Task<InstallResult> InstallAsync(SoftwareItem item, bool isSilent)
+        public static async Task<InstallResult> InstallAsync(SoftwareItem item, bool isSilent, string overrideArguments = null)
         {
             var result = new InstallResult
             {
@@ -82,18 +82,30 @@ namespace ODI.Services
                         WindowStyle = isSilent ? ProcessWindowStyle.Hidden : ProcessWindowStyle.Normal
                     };
 
-                    if (isSilent && !string.IsNullOrWhiteSpace(item.Arguments))
+                    string activeArguments = overrideArguments ?? item.Arguments;
+
+                    if (isSilent && !string.IsNullOrWhiteSpace(activeArguments))
                     {
-                        startInfo.Arguments = item.Arguments;
-                        WriteLog($"  Аргументы: {item.Arguments}");
+                        startInfo.Arguments = activeArguments;
+                        WriteLog($"  Аргументы: {activeArguments}");
                     }
 
                     // MSI-файлы запускаются через msiexec
-                    if (Path.GetExtension(item.FilePath).ToLower() == ".msi" && isSilent)
+                    if (item.InstallerType == "MSI" && isSilent)
                     {
                         startInfo.FileName = "msiexec.exe";
-                        startInfo.Arguments = $"/i \"{item.FilePath}\" {item.Arguments}";
+                        startInfo.Arguments = $"/i \"{item.FilePath}\" {activeArguments}";
                         WriteLog($"  Команда: msiexec.exe {startInfo.Arguments}");
+                    }
+                    
+                    // INF-драйверы устанавливаются через pnputil
+                    if (item.InstallerType == "INF")
+                    {
+                        startInfo.FileName = "pnputil.exe";
+                        // Если activeArguments содержит /install, используем его, иначе используем жестко заданный аргумент.
+                        // Команда pnputil требует /add-driver "путь" /install
+                        startInfo.Arguments = $"/add-driver \"{item.FilePath}\" /install";
+                        WriteLog($"  Команда: pnputil.exe {startInfo.Arguments}");
                     }
 
                     using (Process process = Process.Start(startInfo))
@@ -169,6 +181,10 @@ namespace ODI.Services
                 case "WiX":
                     // 0 = Успех, 3010 = Требуется перезагрузка, 1641 = Перезагрузка инициирована
                     return exitCode == 0 || exitCode == 3010 || exitCode == 1641;
+                    
+                case "INF":
+                    // 0 = Успех, 259 = Драйвер добавлен, но устройство не подключено, 3010 = Перезагрузка
+                    return exitCode == 0 || exitCode == 259 || exitCode == 3010;
 
                 default:
                     return exitCode == 0 || exitCode == 3010;
@@ -194,6 +210,7 @@ namespace ODI.Services
                 case 1633: return "Код 1633 — Платформа не поддерживается";
                 case 1638: return "Код 1638 — Более новая версия уже установлена";
                 case 3010: return "Код 3010 — Успешно, требуется перезагрузка";
+                case 259:  return "Код 259 — Драйвер добавлен, но устройство не подключено (норма)";
                 case -999: return "Таймаут — процесс завис";
                 default: return $"Код выхода: {exitCode}";
             }

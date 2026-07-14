@@ -148,6 +148,8 @@ namespace ODI.ViewModels
         public ICommand RemoveFromFolderCommand { get; }
         public ICommand RelinkFileCommand { get; }
         public ICommand DeleteFromDbCommand { get; }
+        public ICommand AuditDatabaseCommand { get; }
+        public ICommand ClearMissingFilesCommand { get; }
 
         // Профили
         public ICommand SelectMasterFolderCommand { get; }
@@ -182,6 +184,8 @@ namespace ODI.ViewModels
             RemoveFromFolderCommand = new RelayCommand(ExecuteRemoveFromFolder);
             RelinkFileCommand = new RelayCommand(ExecuteRelinkFile);
             DeleteFromDbCommand = new RelayCommand(ExecuteDeleteFromDb);
+            AuditDatabaseCommand = new RelayCommand(ExecuteAuditDatabase);
+            ClearMissingFilesCommand = new RelayCommand(ExecuteClearMissingFiles);
 
             // Профили
             SelectMasterFolderCommand = new RelayCommand(ExecuteSelectMasterFolder);
@@ -471,7 +475,7 @@ namespace ODI.ViewModels
         {
             var appsToInstall = SoftwareList
                 .Where(x => x.IsSelected && !x.IsMissing)
-                .OrderBy(x => x.Priority)
+                .OrderBy(x => SelectedFolder != null ? SelectedFolder.Entries.First(e => e.SoftwareItemId == x.Id).SortOrder : x.Priority)
                 .ToList();
 
             if (appsToInstall.Count == 0)
@@ -495,7 +499,17 @@ namespace ODI.ViewModels
                 app.Status = "⏳ Установка...";
                 SystemLogText = $"Устанавливается: {app.Name} ({completed + 1} из {total})";
 
-                var result = await DeployService.InstallAsync(app, IsSilentMode);
+                string overrideArgs = null;
+                if (SelectedFolder != null)
+                {
+                    var entry = SelectedFolder.Entries.FirstOrDefault(e => e.SoftwareItemId == app.Id);
+                    if (entry != null)
+                    {
+                        overrideArgs = entry.OverrideArguments;
+                    }
+                }
+
+                var result = await DeployService.InstallAsync(app, IsSilentMode, overrideArgs);
 
                 if (result.Success)
                 {
@@ -762,8 +776,9 @@ namespace ODI.ViewModels
             int addedCount = 0;
             foreach (var file in files)
             {
-                // Если файл уже есть в базе, пропускаем
-                if (MasterCatalog.Any(x => x.FilePath.Equals(file, StringComparison.OrdinalIgnoreCase)))
+                var relativeFile = DataService.ToRelativePath(file);
+                // Если файл уже есть в базе (проверяем по относительному пути), пропускаем
+                if (MasterCatalog.Any(x => string.Equals(x.RelativePath, relativeFile, StringComparison.OrdinalIgnoreCase)))
                     continue;
 
                 var newItem = ScannerService.ProcessSingleFile(file);
@@ -791,6 +806,94 @@ namespace ODI.ViewModels
                 DataService.SaveProfiles(UserFolders);
                 RefreshDisplayList();
                 SystemLogText = $"Через Drag & Drop добавлено {addedCount} программ.";
+            }
+        }
+
+        // ────────────────────────────────────────────
+        //  БАЗА ДАННЫХ (ЦЕЛОСТНОСТЬ)
+        // ────────────────────────────────────────────
+
+        private void ExecuteAuditDatabase(object parameter)
+        {
+            int missingCount = 0;
+            int orphanedLinksCount = 0;
+
+            // 1. Проверяем физическое наличие файлов
+            foreach (var item in MasterCatalog)
+            {
+                if (!System.IO.File.Exists(item.FilePath))
+                {
+                    item.IsMissing = true;
+                    item.Status = "Файл не найден";
+                    missingCount++;
+                }
+                else
+                {
+                    if (item.IsMissing)
+                    {
+                        item.IsMissing = false;
+                        item.Status = "Ожидание";
+                    }
+                }
+            }
+
+            // 2. Ищем "мертвые" ссылки в профилях
+            foreach (var profile in UserFolders)
+            {
+                var invalidEntries = profile.Entries
+                    .Where(e => !MasterCatalog.Any(m => m.Id == e.SoftwareItemId))
+                    .ToList();
+
+                foreach (var invalidEntry in invalidEntries)
+                {
+                    profile.Entries.Remove(invalidEntry);
+                    orphanedLinksCount++;
+                }
+            }
+
+            if (orphanedLinksCount > 0)
+            {
+                DataService.SaveProfiles(UserFolders);
+            }
+
+            RefreshDisplayList();
+            SystemLogText = $"Проверка завершена. Не найдено файлов: {missingCount}. Удалено мертвых ссылок: {orphanedLinksCount}.";
+        }
+
+        private void ExecuteClearMissingFiles(object parameter)
+        {
+            var missingItems = MasterCatalog.Where(x => x.IsMissing).ToList();
+
+            if (missingItems.Count == 0)
+            {
+                System.Windows.MessageBox.Show("Нет отсутствующих файлов для удаления.", "Очистка", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+                return;
+            }
+
+            var result = System.Windows.MessageBox.Show(
+                $"Удалить {missingItems.Count} записей об отсутствующих программах из базы данных?",
+                "Очистка базы данных",
+                System.Windows.MessageBoxButton.YesNo,
+                System.Windows.MessageBoxImage.Warning);
+
+            if (result == System.Windows.MessageBoxResult.Yes)
+            {
+                foreach (var item in missingItems)
+                {
+                    // Удаляем из профилей
+                    foreach (var profile in UserFolders)
+                    {
+                        profile.Entries.RemoveAll(e => e.SoftwareItemId == item.Id);
+                    }
+                    
+                    MasterCatalog.Remove(item);
+                }
+
+                DataService.SaveCatalog(MasterCatalog);
+                DataService.SaveProfiles(UserFolders);
+                RefreshDisplayList();
+
+                SystemLogText = $"Очистка завершена. Удалено записей: {missingItems.Count}.";
             }
         }
 

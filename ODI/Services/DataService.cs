@@ -147,17 +147,20 @@ namespace ODI.Services
                 var baseUri = new Uri(BaseDirectory.TrimEnd('\\') + "\\");
                 var fileUri = new Uri(absolutePath);
 
-                if (baseUri.IsBaseOf(fileUri))
+                var relativeUri = baseUri.MakeRelativeUri(fileUri);
+                if (!relativeUri.IsAbsoluteUri)
                 {
-                    string relative = baseUri.MakeRelativeUri(fileUri).ToString();
-                    // Uri использует / вместо \, конвертируем обратно
-                    relative = Uri.UnescapeDataString(relative).Replace('/', '\\');
-                    return ".\\" + relative;
+                    string relative = Uri.UnescapeDataString(relativeUri.ToString()).Replace('/', '\\');
+                    if (!relative.StartsWith("..") && !relative.StartsWith("."))
+                    {
+                        relative = ".\\" + relative;
+                    }
+                    return relative;
                 }
             }
             catch { }
 
-            // Файл вне базовой директории — сохраняем абсолютный путь
+            // Файл вне базовой директории (например на другом диске) — сохраняем абсолютный путь
             return absolutePath;
         }
 
