@@ -1,4 +1,3 @@
-using System.Linq;
 using System.Windows;
 using ODI.Models;
 using ODI.Services;
@@ -40,7 +39,7 @@ namespace ODI.Views
             VersionBox.Text = _item.InstallerVersion ?? "";
 
             // Тип установщика — выбрать в ComboBox
-            SelectComboItem(InstallerTypeBox, _item.InstallerType ?? "Unknown");
+            SelectComboItem(InstallerTypeBox, InstallerTypes.Normalize(_item.InstallerType));
 
             // Категория — установить текст (ComboBox IsEditable=True)
             CategoryBox.Text = _item.Category ?? "Без категории";
@@ -51,26 +50,14 @@ namespace ODI.Views
 
         private void SelectComboItem(System.Windows.Controls.ComboBox combo, string value)
         {
-            for (int i = 0; i < combo.Items.Count; i++)
-            {
-                var item = combo.Items[i] as System.Windows.Controls.ComboBoxItem;
-                if (item != null && item.Content.ToString() == value)
-                {
-                    combo.SelectedIndex = i;
-                    return;
-                }
-            }
-            // Если не нашли — выбираем первый (Unknown)
-            combo.SelectedIndex = 0;
+            combo.SelectedItem = value;
+            if (combo.SelectedIndex < 0)
+                combo.SelectedIndex = 0;
         }
 
         private string GetComboValue(System.Windows.Controls.ComboBox combo)
         {
-            if (combo.SelectedItem is System.Windows.Controls.ComboBoxItem selected)
-                return selected.Content.ToString();
-
-            // IsEditable: пользователь ввёл свой текст
-            return combo.Text ?? "";
+            return combo.SelectedItem as string ?? InstallerTypes.Unknown;
         }
 
         /// <summary>
@@ -85,8 +72,9 @@ namespace ODI.Views
                 return;
             }
 
-            string detectedType = ScannerService.DetectInstallerType(_item.FilePath);
-            string defaultArgs = ScannerService.GetDefaultArguments(detectedType);
+            var detection = InstallerDetector.Detect(_item.FilePath);
+            string detectedType = detection.InstallerType;
+            string defaultArgs = detection.Arguments;
 
             SelectComboItem(InstallerTypeBox, detectedType);
             ArgumentsBox.Text = defaultArgs;
@@ -112,7 +100,7 @@ namespace ODI.Views
             _item.Name = NameBox.Text.Trim();
             _item.Description = DescriptionBox.Text.Trim();
             _item.Arguments = ArgumentsBox.Text.Trim();
-            _item.InstallerType = GetComboValue(InstallerTypeBox);
+            _item.InstallerType = InstallerTypes.Normalize(GetComboValue(InstallerTypeBox));
             _item.Category = CategoryBox.Text.Trim();
             _item.Priority = priority;
 

@@ -72,7 +72,8 @@ namespace ODI.Services
 
                     WriteLog($"[СТАРТ] {item.Name}");
                     WriteLog($"  Путь: {item.FilePath}");
-                    WriteLog($"  Тип: {item.InstallerType}");
+                    string installerType = InstallerTypes.Normalize(item.InstallerType);
+                    WriteLog($"  Тип: {installerType}");
                     WriteLog($"  Режим: {(isSilent ? "Тихий" : "Обычный")}");
 
                     ProcessStartInfo startInfo = new ProcessStartInfo
@@ -91,7 +92,7 @@ namespace ODI.Services
                     }
 
                     // MSI-файлы запускаются через msiexec
-                    if (item.InstallerType == "MSI" && isSilent)
+                    if (installerType == InstallerTypes.Msi && isSilent)
                     {
                         startInfo.FileName = "msiexec.exe";
                         startInfo.Arguments = $"/i \"{item.FilePath}\" {activeArguments}";
@@ -99,7 +100,7 @@ namespace ODI.Services
                     }
                     
                     // INF-драйверы устанавливаются через pnputil
-                    if (item.InstallerType == "INF")
+                    if (installerType == InstallerTypes.Inf)
                     {
                         startInfo.FileName = "pnputil.exe";
                         // Если activeArguments содержит /install, используем его, иначе используем жестко заданный аргумент.
@@ -127,12 +128,12 @@ namespace ODI.Services
                             }
 
                             result.ExitCode = process.ExitCode;
-                            result.Success = IsSuccessExitCode(process.ExitCode, item.InstallerType);
+                            result.Success = IsSuccessExitCode(process.ExitCode, installerType);
                             result.EndTime = DateTime.Now;
 
                             if (!result.Success)
                             {
-                                result.ErrorMessage = GetExitCodeDescription(process.ExitCode, item.InstallerType);
+                                result.ErrorMessage = GetExitCodeDescription(process.ExitCode, installerType);
                             }
 
                             LogResult(result);

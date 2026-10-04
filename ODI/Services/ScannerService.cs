@@ -15,46 +15,26 @@ namespace ODI.Services
 {
     public static class ScannerService
     {
+        private static readonly string[] SupportedExtensions = { ".exe", ".msi", ".inf" };
+
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool DestroyIcon(IntPtr hIcon);
 
         public static List<SoftwareItem> ScanDirectory(string rootPath, bool includeSubdirectories)
         {
             var results = new List<SoftwareItem>();
-            var extensions = new[] { ".exe", ".msi", ".inf" };
             var searchOption = includeSubdirectories ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
 
             try
             {
                 var files = Directory.EnumerateFiles(rootPath, "*.*", searchOption)
-                                     .Where(f => extensions.Contains(Path.GetExtension(f).ToLower()));
+                                     .Where(IsSupportedInstallerFile);
 
                 foreach (var file in files)
                 {
-                    var fileInfo = FileVersionInfo.GetVersionInfo(file);
-
-                    string name = !string.IsNullOrWhiteSpace(fileInfo.ProductName)
-                                  ? fileInfo.ProductName
-                                  : Path.GetFileNameWithoutExtension(file);
-
-                    string installerType = DetectInstallerType(file, fileInfo);
-                    string arguments = GetDefaultArguments(installerType);
-
-                    results.Add(new SoftwareItem
-                    {
-                        Id = Guid.NewGuid().ToString("N"),
-                        Name = name,
-                        Description = fileInfo.FileDescription ?? "Описание отсутствует",
-                        InstallerVersion = fileInfo.FileVersion ?? "Неизвестно",
-                        FilePath = file,
-                        RelativePath = DataService.ToRelativePath(file),
-                        IsSelected = false,
-                        InstallerType = installerType,
-                        Arguments = arguments,
-                        Priority = 50,
-                        Category = "Без категории",
-                        IconPath = GetIconFromExe(file)
-                    });
+                    var item = ProcessSingleFile(file);
+                    if (item != null)
+                        results.Add(item);
                 }
             }
             catch (UnauthorizedAccessException)
@@ -69,115 +49,50 @@ namespace ODI.Services
             return results;
         }
 
-        /// <summary>
-        /// Обработать один файл и вернуть SoftwareItem.
-        /// Возвращает null, если файл не является установщиком (.exe, .msi).
-        /// </summary>
         public static SoftwareItem ProcessSingleFile(string file)
         {
-            var extensions = new[] { ".exe", ".msi", ".inf" };
-            if (!extensions.Contains(Path.GetExtension(file).ToLower()))
+            if (!IsSupportedInstallerFile(file))
                 return null;
 
-            try
+            FileVersionInfo fileInfo = null;
+            try { fileInfo = FileVersionInfo.GetVersionInfo(file); }
+            catch { }
+
+            string name = !string.IsNullOrWhiteSpace(fileInfo?.ProductName)
+                ? fileInfo.ProductName
+                : Path.GetFileNameWithoutExtension(file);
+
+            InstallerDetectionResult detection = InstallerDetector.Detect(file, fileInfo);
+            string installerType = detection.InstallerType;
+            string arguments = detection.Arguments;
+            string category = detection.Category ?? DetectCategory(installerType);
+
+            return new SoftwareItem
             {
-                var fileInfo = FileVersionInfo.GetVersionInfo(file);
-
-                string name = !string.IsNullOrWhiteSpace(fileInfo.ProductName)
-                              ? fileInfo.ProductName
-                              : Path.GetFileNameWithoutExtension(file);
-
-                string installerType = DetectInstallerType(file, fileInfo);
-                string arguments = GetDefaultArguments(installerType);
-
-                return new SoftwareItem
-                {
-                    Id = Guid.NewGuid().ToString("N"),
-                    Name = name,
-                    Description = fileInfo.FileDescription ?? "Описание отсутствует",
-                    InstallerVersion = fileInfo.FileVersion ?? "Неизвестно",
-                    FilePath = file,
-                    RelativePath = DataService.ToRelativePath(file),
-                    IsSelected = false,
-                    InstallerType = installerType,
-                    Arguments = arguments,
-                    Priority = 50,
-                    Category = "Без категории",
-                    IconPath = GetIconFromExe(file)
-                };
-            }
-            catch
-            {
-                return null;
-            }
+                Id = Guid.NewGuid().ToString("N"),
+                Name = name,
+                Description = fileInfo?.FileDescription ?? "Описание отсутствует",
+                InstallerVersion = fileInfo?.FileVersion ?? "Неизвестно",
+                FilePath = file,
+                RelativePath = DataService.ToRelativePath(file),
+                IsSelected = false,
+                InstallerType = installerType,
+                Arguments = arguments,
+                Priority = GetDefaultPriority(installerType, category),
+                Category = category,
+                Status = GetInitialStatus(installerType, arguments),
+                IconPath = GetIconFromExe(file)
+            };
         }
 
-        /// <summary>
-        /// Определить тип установщика на основе метаданных файла.
-        /// </summary>
         public static string DetectInstallerType(string filePath, FileVersionInfo versionInfo = null)
         {
-            string ext = Path.GetExtension(filePath).ToLower();
-
-            if (ext == ".msi")
-                return "MSI";
-            
-            if (ext == ".inf")
-                return "INF";
-
-            if (versionInfo == null)
-            {
-                try { versionInfo = FileVersionInfo.GetVersionInfo(filePath); }
-                catch { return "Unknown"; }
-            }
-
-            // Собираем все текстовые метаданные для поиска
-            string allMeta = string.Join(" ",
-                versionInfo.FileDescription ?? "",
-                versionInfo.ProductName ?? "",
-                versionInfo.CompanyName ?? "",
-                versionInfo.InternalName ?? "",
-                versionInfo.OriginalFilename ?? "",
-                versionInfo.Comments ?? ""
-            ).ToLower();
-
-            if (allMeta.Contains("inno setup") || allMeta.Contains("inno "))
-                return "InnoSetup";
-
-            if (allMeta.Contains("nullsoft") || allMeta.Contains("nsis"))
-                return "NSIS";
-
-            if (allMeta.Contains("installshield") || allMeta.Contains("flexera"))
-                return "InstallShield";
-
-            if (allMeta.Contains("wix") || allMeta.Contains("windows installer"))
-                return "WiX";
-
-            return "Unknown";
+            return InstallerDetector.Detect(filePath, versionInfo).InstallerType;
         }
 
-        /// <summary>
-        /// Получить аргументы тихой установки по типу установщика.
-        /// </summary>
         public static string GetDefaultArguments(string installerType)
         {
-            switch (installerType)
-            {
-                case "MSI":
-                    return "/qn /norestart";
-                case "InnoSetup":
-                    return "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-";
-                case "NSIS":
-                    return "/S";
-                case "InstallShield":
-                    return "/s /v\"/qn\"";
-                case "WiX":
-                    return "/quiet /norestart";
-                case "INF":
-                    return "/install";
-                default:
-                    return "";
-            }
+            return InstallerDetector.GetDefaultArguments(installerType);
         }
 
         public static ImageSource GetIconFromExe(string filePath)
@@ -197,7 +112,51 @@ namespace ODI.Services
                 }
             }
             catch { }
+
             return null;
         }
+
+        private static bool IsSupportedInstallerFile(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath))
+                return false;
+
+            string extension = Path.GetExtension(filePath);
+            return SupportedExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase);
+        }
+
+        private static string DetectCategory(string installerType)
+        {
+            switch (installerType)
+            {
+                case InstallerTypes.Inf:
+                    return "Драйверы";
+                default:
+                    return "Без категории";
+            }
+        }
+
+        private static int GetDefaultPriority(string installerType, string category)
+        {
+            if (installerType == InstallerTypes.Inf || category == "Драйверы")
+                return 20;
+
+            if (category == "Рантаймы" || category == "Система")
+                return 30;
+
+            return 50;
+        }
+
+        private static string GetInitialStatus(string installerType, string arguments)
+        {
+            if (installerType == InstallerTypes.Portable)
+                return "Portable: установка не требуется";
+
+            if (installerType == InstallerTypes.Exe || string.IsNullOrWhiteSpace(arguments))
+                return "Нужна проверка ключей";
+
+            return "Ожидание";
+        }
+
     }
 }

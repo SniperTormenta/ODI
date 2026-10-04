@@ -1,6 +1,7 @@
 <Window x:Class="ODI.Views.SoftwareInspectorDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:ODI.Models"
         Title="Инспектор программы" Height="520" Width="500"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
@@ -85,14 +86,8 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <ComboBox x:Name="InstallerTypeBox" Grid.Column="0" Style="{StaticResource FieldComboBox}" Margin="0">
-                        <ComboBoxItem Content="Unknown"/>
-                        <ComboBoxItem Content="MSI"/>
-                        <ComboBoxItem Content="InnoSetup"/>
-                        <ComboBoxItem Content="NSIS"/>
-                        <ComboBoxItem Content="InstallShield"/>
-                        <ComboBoxItem Content="WiX"/>
-                    </ComboBox>
+                    <ComboBox x:Name="InstallerTypeBox" Grid.Column="0" Style="{StaticResource FieldComboBox}"
+                              Margin="0" ItemsSource="{x:Static local:InstallerTypes.All}"/>
                     <Button x:Name="AutoDetectButton" Grid.Column="1" Content="🔍 Определить" Margin="8,0,0,0"
                             Padding="10,6" Cursor="Hand" Click="AutoDetectButton_Click"
                             Background="White" BorderBrush="{StaticResource BorderColor}"

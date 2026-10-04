@@ -80,7 +80,7 @@ namespace ODI.Models
         public string FilePath { get; set; }
 
         /// <summary>
-        /// Тип установщика (MSI, InnoSetup, NSIS, InstallShield, Unknown).
+        /// Тип установщика (EXE, MSI, INF, InnoSetup, NSIS, InstallShield, Portable, Unknown).
         /// Используется для автоматического подбора ключей тихой установки.
         /// </summary>
         private string _installerType;
@@ -147,7 +147,7 @@ namespace ODI.Models
                 Id = Guid.NewGuid().ToString("N");
 
             Priority = 50;
-            InstallerType = "Unknown";
+            InstallerType = InstallerTypes.Unknown;
             Category = "Без категории";
         }
     }

@@ -75,6 +75,8 @@
     <Compile Include="Services\DataService.cs" />
     <Compile Include="Services\DeployService.cs" />
     <Compile Include="Services\ScannerService.cs" />
+    <Compile Include="Services\InstallerDetector.cs" />
+    <Compile Include="Services\InstallerDetectionResult.cs" />
     <Compile Include="ViewModels\MainViewModel.cs" />
     <Page Include="MainWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
@@ -109,6 +111,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Models\SoftwareItem.cs" />
+    <Compile Include="Models\InstallerTypes.cs" />
     <Compile Include="Models\Profile.cs" />
     <Compile Include="Properties\AssemblyInfo.cs">
       <SubType>Code</SubType>
