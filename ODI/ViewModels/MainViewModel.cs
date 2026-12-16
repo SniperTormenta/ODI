@@ -123,6 +123,8 @@ namespace ODI.ViewModels
             }
         }
 
+        public int SelectedCount => SoftwareList.Count(item => item.IsSelected);
+
         public bool IsAllSelected
         {
             get => SoftwareList.Count > 0 && SoftwareList.All(x => x.IsSelected);
@@ -310,6 +312,7 @@ namespace ODI.ViewModels
 
             // Обновляем состояние чекбокса "Выбрать всё"
             OnPropertyChanged(nameof(IsAllSelected));
+            OnPropertyChanged(nameof(SelectedCount));
 
             // Подписываемся на изменения элементов, чтобы обновлять IsAllSelected
             foreach (var item in SoftwareList)
@@ -324,6 +327,7 @@ namespace ODI.ViewModels
             if (e.PropertyName == nameof(SoftwareItem.IsSelected))
             {
                 OnPropertyChanged(nameof(IsAllSelected));
+                OnPropertyChanged(nameof(SelectedCount));
             }
         }
 

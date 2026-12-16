@@ -30,6 +30,7 @@ namespace ODI.ViewModels
         {
             if (IsBusy) return;
             operation = new CancellationTokenSource();
+            OnPropertyChanged(nameof(IsBusy));
             CommandManager.InvalidateRequerySuggested();
             try { await work(operation.Token); }
             catch (OperationCanceledException) { SystemLogText = "Отменено"; }
@@ -38,6 +39,7 @@ namespace ODI.ViewModels
             {
                 operation.Dispose();
                 operation = null;
+                OnPropertyChanged(nameof(IsBusy));
                 CommandManager.InvalidateRequerySuggested();
             }
         }
