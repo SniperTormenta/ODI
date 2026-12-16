@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using ODI.Models;
 using ODI.Services;
 
@@ -22,6 +22,22 @@ namespace ODI.Views
             InitializeComponent();
             _item = item;
             LoadItemData();
+            if (InstallerTypes.FromExtension(item.FilePath) == InstallerTypes.Inf)
+            {
+                ArgumentsBox.IsReadOnly = true;
+                ArgumentsBox.Text = "";
+                ArgumentsBox.ToolTip = "PnPUtil сам выбирает подходящее устройство. Ключи EXE не применяются.";
+            }
+            InstallerTypeBox.SelectionChanged += (sender, args) =>
+            {
+                string oldType = args.RemovedItems.Count == 0 ? null : args.RemovedItems[0] as string;
+                string newType = GetComboValue(InstallerTypeBox);
+                if (string.IsNullOrWhiteSpace(ArgumentsBox.Text) ||
+                    ArgumentsBox.Text == InstallerDetector.GetDefaultArguments(oldType))
+                    ArgumentsBox.Text = InstallerDetector.GetDefaultArguments(newType);
+                HeaderType.Text = newType + (string.IsNullOrWhiteSpace(ArgumentsBox.Text)
+                    ? " • Нет стандартных ключей" : " • Проверьте аргументы");
+            };
         }
 
         private void LoadItemData()
@@ -32,6 +48,7 @@ namespace ODI.Views
             AppIcon.Source = _item.IconPath;
 
             // Поля
+            ConfirmBox.IsChecked = _item.RequireConfirmation;
             NameBox.Text = _item.Name ?? "";
             DescriptionBox.Text = _item.Description ?? "";
             ArgumentsBox.Text = _item.Arguments ?? "";
@@ -76,6 +93,12 @@ namespace ODI.Views
             string detectedType = detection.InstallerType;
             string defaultArgs = detection.Arguments;
 
+            var current = ArgumentsBox.Text;
+            if (!string.IsNullOrWhiteSpace(current) && current != defaultArgs &&
+                current != InstallerDetector.GetDefaultArguments(GetComboValue(InstallerTypeBox)) &&
+                MessageBox.Show("Заменить пользовательские аргументы результатом определения?", "ODI",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                return;
             SelectComboItem(InstallerTypeBox, detectedType);
             ArgumentsBox.Text = defaultArgs;
 
@@ -96,7 +119,18 @@ namespace ODI.Views
                 return;
             }
 
+            var format = InstallerTypes.FromExtension(_item.FilePath);
+            var selected = GetComboValue(InstallerTypeBox);
+            if ((InstallerTypes.IsSystemPackage(format) || InstallerTypes.IsSystemPackage(selected)) &&
+                selected != format && selected != InstallerTypes.Portable)
+            {
+                MessageBox.Show("Тип должен соответствовать расширению файла: " + format, "ODI");
+                return;
+            }
+
             // Применяем изменения
+            if (string.IsNullOrWhiteSpace(NameBox.Text)) { NameBox.Focus(); return; }
+            _item.RequireConfirmation = ConfirmBox.IsChecked == true;
             _item.Name = NameBox.Text.Trim();
             _item.Description = DescriptionBox.Text.Trim();
             _item.Arguments = ArgumentsBox.Text.Trim();
@@ -104,6 +138,7 @@ namespace ODI.Views
             _item.Category = CategoryBox.Text.Trim();
             _item.Priority = priority;
 
+            _item.SetState(PackageState.Ready, _item.IsMissing ? "Файл не найден" : "Ожидание");
             WasModified = true;
             DialogResult = true;
             Close();

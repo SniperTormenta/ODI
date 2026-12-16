@@ -1,0 +1,31 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "ODI: собрать обе версии (Release)",
+      "type": "process",
+      "command": "dotnet",
+      "args": ["build", "${workspaceFolder}/ODI/ODI.csproj", "--configuration", "Release", "--nologo"],
+      "problemMatcher": "$msCompile",
+      "group": { "kind": "build", "isDefault": true }
+    },
+    {
+      "label": "ODI: запустить Modern",
+      "type": "shell",
+      "command": "Start-Process",
+      "options": { "shell": { "executable": "powershell.exe", "args": ["-NoProfile", "-Command"] } },
+      "args": ["'${workspaceFolder}/ODI/bin/Release/net481/ODI.exe'"],
+      "dependsOn": "ODI: собрать обе версии (Release)",
+      "problemMatcher": []
+    },
+    {
+      "label": "ODI: запустить Legacy",
+      "type": "shell",
+      "command": "Start-Process",
+      "options": { "shell": { "executable": "powershell.exe", "args": ["-NoProfile", "-Command"] } },
+      "args": ["'${workspaceFolder}/ODI/bin/Release/net45/ODI.exe'"],
+      "dependsOn": "ODI: собрать обе версии (Release)",
+      "problemMatcher": []
+    }
+  ]
+}

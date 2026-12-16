@@ -1,4 +1,4 @@
-<Window x:Class="ODI.MainWindow"
+﻿<Window x:Class="ODI.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -92,6 +92,7 @@
 
             <MenuItem Header="Каталог">
                 <MenuItem Header="Сканировать директорию..." Command="{Binding ScanFolderCommand}"/>
+                <MenuItem Header="Сканировать драйверы..." Command="{Binding ScanFolderCommand}" CommandParameter="Drivers"/>
                 <MenuItem Header="Проверить целостность базы" Command="{Binding AuditDatabaseCommand}"/>
                 <Separator/>
                 <MenuItem Header="Очистить отсутствующие файлы" Command="{Binding ClearMissingFilesCommand}"/>
@@ -99,7 +100,7 @@
             </MenuItem>
 
             <MenuItem Header="Опции">
-                <MenuItem Header="Тихая установка (скрыть окна инсталляторов)" IsCheckable="True" IsChecked="{Binding IsSilentMode}"/>
+                <MenuItem Header="Предпочитать автоматическую установку" IsCheckable="True" IsChecked="{Binding IsSilentMode}"/>
                 <MenuItem Header="Сканировать включая подпапки" IsCheckable="True" IsChecked="{Binding IncludeSubdirectories}"/>
             </MenuItem>
 
@@ -137,6 +138,8 @@
 
                 <Rectangle Width="1" Fill="{StaticResource BorderColor}" Margin="15,5"/>
 
+                <Button Command="{Binding CancelCommand}" Content="Отменить" Width="85" Margin="0,0,10,0"
+                        ToolTip="Остановить сканирование или очередь после текущего пакета"/>
                 <!-- Настройки -->
                 <Button Command="{Binding OpenSettingsCommand}" Style="{StaticResource LargeToolbarButton}" Width="90">
                     <StackPanel>

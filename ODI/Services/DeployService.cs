@@ -1,8 +1,9 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Threading.Tasks;
+using System.Threading;
 using ODI.Models;
 
 namespace ODI.Services
@@ -25,6 +26,36 @@ namespace ODI.Services
         /// </summary>
         private static string _currentLogFile;
 
+        internal static ProcessStartInfo CreateStartInfo(DeploymentStep item)
+        {
+            string args = item.Silent ? item.Arguments ?? "" : "";
+            string quotedPath = $"\"{item.FilePath}\"";
+            var info = new ProcessStartInfo(item.FilePath, args)
+            {
+                UseShellExecute = false,
+                WorkingDirectory = Path.GetDirectoryName(item.FilePath)
+            };
+            switch (item.InstallerType)
+            {
+                case InstallerTypes.Msi:
+                case InstallerTypes.Msp:
+                    info.FileName = Path.Combine(Environment.SystemDirectory, "msiexec.exe");
+                    info.Arguments = (item.InstallerType == InstallerTypes.Msp ? "/p " : "/i ") + quotedPath + " " + args;
+                    break;
+                case InstallerTypes.Msu:
+                    info.FileName = Path.Combine(Environment.SystemDirectory, "wusa.exe");
+                    info.Arguments = quotedPath + " " + args;
+                    break;
+                case InstallerTypes.Inf:
+                    info.FileName = Path.Combine(Environment.SystemDirectory, "pnputil.exe");
+                    info.Arguments = "-i -a " + quotedPath;
+                    break;
+            }
+            return info;
+        }
+
+        public static string LogError { get; private set; }
+
         /// <summary>
         /// Инициализировать новую сессию логирования.
         /// Вызывается один раз перед началом массовой установки.
@@ -34,8 +65,10 @@ namespace ODI.Services
             if (!Directory.Exists(LogDirectory))
                 Directory.CreateDirectory(LogDirectory);
 
-            _currentLogFile = Path.Combine(LogDirectory, $"deploy_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.log");
+            _currentLogFile = Path.Combine(LogDirectory, $"deploy_{DateTime.Now:yyyy-MM-dd_HH-mm-ss-fff}_{Guid.NewGuid():N}.log");
 
+            LogError = null;
+            using (File.Create(_currentLogFile)) { }
             WriteLog("═══════════════════════════════════════════════════");
             WriteLog($"  ODI Deploy Session — {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
             WriteLog($"  Машина: {Environment.MachineName}");
@@ -49,8 +82,9 @@ namespace ODI.Services
         /// <summary>
         /// Установить одну программу асинхронно.
         /// </summary>
-        public static async Task<InstallResult> InstallAsync(SoftwareItem item, bool isSilent, string overrideArguments = null)
+        public static async Task<InstallResult> InstallAsync(DeploymentStep item, CancellationToken token = default)
         {
+            bool isSilent = item.Silent;
             var result = new InstallResult
             {
                 SoftwareName = item.Name,
@@ -66,9 +100,15 @@ namespace ODI.Services
                         result.Success = false;
                         result.ErrorMessage = "Файл не найден";
                         result.ExitCode = -1;
+                        result.EndTime = DateTime.Now;
                         LogResult(result);
                         return result;
                     }
+
+                    if (item.SkipReason != null) throw new InvalidOperationException(item.SkipReason);
+                    if (!string.IsNullOrEmpty(item.Sha256) && !string.Equals(item.Sha256,
+                        ScannerService.Hash(item.FilePath, token), StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("SHA-256 изменился. Проверьте файл и обновите связь.");
 
                     WriteLog($"[СТАРТ] {item.Name}");
                     WriteLog($"  Путь: {item.FilePath}");
@@ -76,39 +116,8 @@ namespace ODI.Services
                     WriteLog($"  Тип: {installerType}");
                     WriteLog($"  Режим: {(isSilent ? "Тихий" : "Обычный")}");
 
-                    ProcessStartInfo startInfo = new ProcessStartInfo
-                    {
-                        FileName = item.FilePath,
-                        UseShellExecute = true,
-                        WindowStyle = isSilent ? ProcessWindowStyle.Hidden : ProcessWindowStyle.Normal
-                    };
-
-                    string activeArguments = overrideArguments ?? item.Arguments;
-
-                    if (isSilent && !string.IsNullOrWhiteSpace(activeArguments))
-                    {
-                        startInfo.Arguments = activeArguments;
-                        WriteLog($"  Аргументы: {activeArguments}");
-                    }
-
-                    // MSI-файлы запускаются через msiexec
-                    if (installerType == InstallerTypes.Msi && isSilent)
-                    {
-                        startInfo.FileName = "msiexec.exe";
-                        startInfo.Arguments = $"/i \"{item.FilePath}\" {activeArguments}";
-                        WriteLog($"  Команда: msiexec.exe {startInfo.Arguments}");
-                    }
-                    
-                    // INF-драйверы устанавливаются через pnputil
-                    if (installerType == InstallerTypes.Inf)
-                    {
-                        startInfo.FileName = "pnputil.exe";
-                        // Если activeArguments содержит /install, используем его, иначе используем жестко заданный аргумент.
-                        // Команда pnputil требует /add-driver "путь" /install
-                        startInfo.Arguments = $"/add-driver \"{item.FilePath}\" /install";
-                        WriteLog($"  Команда: pnputil.exe {startInfo.Arguments}");
-                    }
-
+                    var startInfo = CreateStartInfo(item);
+                    token.ThrowIfCancellationRequested();
                     using (Process process = Process.Start(startInfo))
                     {
                         if (process != null)
@@ -117,17 +126,16 @@ namespace ODI.Services
 
                             if (!exited)
                             {
-                                // Таймаут — убиваем процесс
-                                try { process.Kill(); } catch { }
                                 result.Success = false;
                                 result.ExitCode = -999;
-                                result.ErrorMessage = $"Таймаут ({InstallTimeout.TotalMinutes} мин). Процесс принудительно завершён.";
+                                result.ErrorMessage = "Таймаут. Процесс может продолжать работу. Очередь остановлена.";
                                 result.EndTime = DateTime.Now;
                                 LogResult(result);
                                 return result;
                             }
 
                             result.ExitCode = process.ExitCode;
+                            result.Skipped = installerType == InstallerTypes.Inf && process.ExitCode == 259;
                             result.Success = IsSuccessExitCode(process.ExitCode, installerType);
                             result.EndTime = DateTime.Now;
 
@@ -143,9 +151,16 @@ namespace ODI.Services
                         result.Success = false;
                         result.ErrorMessage = "Не удалось запустить процесс";
                         result.ExitCode = -2;
+                        result.EndTime = DateTime.Now;
                         LogResult(result);
                         return result;
                     }
+                }
+                catch (OperationCanceledException)
+                {
+                    result.Cancelled = true;
+                    result.EndTime = DateTime.Now;
+                    return result;
                 }
                 catch (Exception ex)
                 {
@@ -162,7 +177,7 @@ namespace ODI.Services
         /// <summary>
         /// Проверить, является ли код выхода успешным для данного типа установщика.
         /// </summary>
-        private static bool IsSuccessExitCode(int exitCode, string installerType)
+        public static bool IsSuccessExitCode(int exitCode, string installerType)
         {
             // Общие успешные коды
             if (exitCode == 0) return true;
@@ -179,13 +194,16 @@ namespace ODI.Services
                     return exitCode == 0;
 
                 case "MSI":
+                case InstallerTypes.Msp:
+                case InstallerTypes.Burn:
                 case "WiX":
                     // 0 = Успех, 3010 = Требуется перезагрузка, 1641 = Перезагрузка инициирована
                     return exitCode == 0 || exitCode == 3010 || exitCode == 1641;
                     
+                case InstallerTypes.Msu:
+                    return exitCode == 0x00240006; // WU_S_ALREADY_INSTALLED
                 case "INF":
-                    // 0 = Успех, 259 = Драйвер добавлен, но устройство не подключено, 3010 = Перезагрузка
-                    return exitCode == 0 || exitCode == 259 || exitCode == 3010;
+                    return exitCode == 0 || exitCode == 3010;
 
                 default:
                     return exitCode == 0 || exitCode == 3010;
@@ -211,7 +229,7 @@ namespace ODI.Services
                 case 1633: return "Код 1633 — Платформа не поддерживается";
                 case 1638: return "Код 1638 — Более новая версия уже установлена";
                 case 3010: return "Код 3010 — Успешно, требуется перезагрузка";
-                case 259:  return "Код 259 — Драйвер добавлен, но устройство не подключено (норма)";
+                case 259:  return "Код 259 — Нет подходящего устройства или уже выбран более подходящий драйвер";
                 case -999: return "Таймаут — процесс завис";
                 default: return $"Код выхода: {exitCode}";
             }
@@ -222,7 +240,7 @@ namespace ODI.Services
         /// </summary>
         private static void LogResult(InstallResult result)
         {
-            string status = result.Success ? "✅ УСПЕХ" : "❌ ОШИБКА";
+            string status = result.Skipped ? "ПРОПУСК" : result.Success ? "✅ УСПЕХ" : "❌ ОШИБКА";
             string duration = result.EndTime != default
                 ? $" ({(result.EndTime - result.StartTime).TotalSeconds:F1} сек)"
                 : "";
@@ -249,17 +267,17 @@ namespace ODI.Services
             {
                 File.AppendAllText(_currentLogFile, message + Environment.NewLine, Encoding.UTF8);
             }
-            catch { }
+            catch (Exception ex) { LogError = ex.Message; }
         }
 
         /// <summary>
         /// Записать финальную строку в лог по завершении сессии.
         /// </summary>
-        public static void EndSession(int totalCount, int successCount, int failCount)
+        public static void EndSession(int totalCount, int successCount, int failCount, int skipped)
         {
             WriteLog("═══════════════════════════════════════════════════");
             WriteLog($"  ИТОГО: {totalCount} пакетов");
-            WriteLog($"  Успешно: {successCount} | Ошибок: {failCount}");
+            WriteLog($"  Успешно: {successCount} | Ошибок: {failCount} | Пропуск: {skipped} | Отменено: {totalCount - successCount - failCount - skipped}");
             WriteLog($"  Завершено: {DateTime.Now:HH:mm:ss}");
             WriteLog("═══════════════════════════════════════════════════");
         }
@@ -276,6 +294,8 @@ namespace ODI.Services
     public class InstallResult
     {
         public string SoftwareName { get; set; }
+        public bool Skipped { get; set; }
+        public bool Cancelled { get; set; }
         public bool Success { get; set; }
         public int ExitCode { get; set; }
         public string ErrorMessage { get; set; }

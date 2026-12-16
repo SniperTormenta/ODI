@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using ODI.Models;
@@ -11,6 +11,14 @@ namespace ODI
         public MainWindow()
         {
             InitializeComponent();
+            Closing += (sender, args) =>
+            {
+                if (DataContext is MainViewModel vm && vm.IsBusy)
+                {
+                    args.Cancel = true;
+                    MessageBox.Show("Дождитесь завершения операции или нажмите «Отменить».");
+                }
+            };
             DataContext = new MainViewModel(); // Подключение MVVM
         }
 

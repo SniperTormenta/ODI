@@ -1,8 +1,8 @@
-<Window x:Class="ODI.Views.SoftwareInspectorDialog"
+﻿<Window x:Class="ODI.Views.SoftwareInspectorDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:ODI.Models"
-        Title="Инспектор программы" Height="520" Width="500"
+        Title="Инспектор программы" Height="555" Width="500"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
@@ -71,7 +71,7 @@
                 <TextBlock Text="Описание" Style="{StaticResource FieldLabel}"/>
                 <TextBox x:Name="DescriptionBox" Style="{StaticResource FieldInput}"/>
 
-                <!-- Аргументы тихой установки -->
+                <!-- Аргументы автоматического запуска -->
                 <TextBlock Style="{StaticResource FieldLabel}">
                     <Run Text="Аргументы тихой установки"/>
                     <Run Text="  💡" Foreground="#888"/>
@@ -79,6 +79,8 @@
                 <TextBox x:Name="ArgumentsBox" Style="{StaticResource FieldInput}" FontFamily="Consolas"
                          ToolTip="Ключи для тихой установки. Примеры:&#x0a;MSI: /qn /norestart&#x0a;Inno Setup: /VERYSILENT /SUPPRESSMSGBOXES&#x0a;NSIS: /S"/>
 
+                <CheckBox x:Name="ConfirmBox" Content="Ждать моего подтверждения после выхода процесса"
+                          ToolTip="Для мастеров, которые запускают дочерний процесс и сразу закрываются."/>
                 <!-- Тип установщика + кнопка «Подобрать ключи» -->
                 <TextBlock Text="Тип установщика" Style="{StaticResource FieldLabel}"/>
                 <Grid Margin="0,0,0,12">
@@ -110,6 +112,8 @@
                             <ComboBoxItem Content="Офис"/>
                             <ComboBoxItem Content="Утилиты"/>
                             <ComboBoxItem Content="Драйверы"/>
+                            <ComboBoxItem Content="Принтеры"/>
+                            <ComboBoxItem Content="Сканеры и камеры"/>
                             <ComboBoxItem Content="Рантаймы"/>
                             <ComboBoxItem Content="Мультимедиа"/>
                             <ComboBoxItem Content="Безопасность"/>

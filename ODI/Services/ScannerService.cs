@@ -1,10 +1,11 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
+using System.Threading;
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -15,45 +16,56 @@ namespace ODI.Services
 {
     public static class ScannerService
     {
-        private static readonly string[] SupportedExtensions = { ".exe", ".msi", ".inf" };
 
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern bool DestroyIcon(IntPtr hIcon);
-
-        public static List<SoftwareItem> ScanDirectory(string rootPath, bool includeSubdirectories)
+        public static IEnumerable<string> Enumerate(string root, bool recursive, List<string> errors, CancellationToken token)
         {
-            var results = new List<SoftwareItem>();
-            var searchOption = includeSubdirectories ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
-
-            try
+            var pending = new Stack<string>();
+            pending.Push(root);
+            while (pending.Count > 0)
             {
-                var files = Directory.EnumerateFiles(rootPath, "*.*", searchOption)
-                                     .Where(IsSupportedInstallerFile);
-
-                foreach (var file in files)
+                token.ThrowIfCancellationRequested();
+                string dir = pending.Pop();
+                string[] files;
+                try
                 {
-                    var item = ProcessSingleFile(file);
-                    if (item != null)
-                        results.Add(item);
+                    files = Directory.GetFiles(dir);
+                    if (recursive)
+                        foreach (var sub in Directory.GetDirectories(dir))
+                            if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) == 0) pending.Push(sub);
                 }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    errors.Add(dir + ": " + ex.Message);
+                    continue;
+                }
+                foreach (var path in files.Where(IsSupportedInstallerFile)) yield return path;
             }
-            catch (UnauthorizedAccessException)
-            {
-                MessageBox.Show("Нет доступа к некоторым папкам.", "Ошибка прав", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Ошибка при сканировании: {ex.Message}", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-
-            return results;
         }
 
-        public static SoftwareItem ProcessSingleFile(string file)
+        public static string Hash(string path, CancellationToken token = default)
+        {
+            using (var stream = File.OpenRead(path))
+            using (var hash = SHA256.Create())
+            {
+                var buffer = new byte[131072];
+                int read;
+                while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    hash.TransformBlock(buffer, 0, read, buffer, 0);
+                }
+                hash.TransformFinalBlock(buffer, 0, 0);
+                return BitConverter.ToString(hash.Hash).Replace("-", "");
+            }
+        }
+
+        public static SoftwareItem ProcessSingleFile(string file, CancellationToken token = default)
         {
             if (!IsSupportedInstallerFile(file))
                 return null;
 
+            var driver = InstallerTypes.FromExtension(file) == InstallerTypes.Inf ? DriverInfo.Read(file) : null;
+            if (InstallerTypes.FromExtension(file) == InstallerTypes.Inf && driver == null) return null;
             FileVersionInfo fileInfo = null;
             try { fileInfo = FileVersionInfo.GetVersionInfo(file); }
             catch { }
@@ -65,22 +77,23 @@ namespace ODI.Services
             InstallerDetectionResult detection = InstallerDetector.Detect(file, fileInfo);
             string installerType = detection.InstallerType;
             string arguments = detection.Arguments;
-            string category = detection.Category ?? DetectCategory(installerType);
+            string category = driver?.Category ?? detection.Category ?? DetectCategory(installerType);
 
             return new SoftwareItem
             {
                 Id = Guid.NewGuid().ToString("N"),
-                Name = name,
-                Description = fileInfo?.FileDescription ?? "Описание отсутствует",
-                InstallerVersion = fileInfo?.FileVersion ?? "Неизвестно",
+                Name = driver?.Name ?? name,
+                Description = driver?.Description ?? fileInfo?.FileDescription ?? "Описание отсутствует",
+                InstallerVersion = driver?.Version ?? fileInfo?.FileVersion ?? "Неизвестно",
                 FilePath = file,
+                Sha256 = Hash(file, token),
                 RelativePath = DataService.ToRelativePath(file),
                 IsSelected = false,
                 InstallerType = installerType,
                 Arguments = arguments,
                 Priority = GetDefaultPriority(installerType, category),
                 Category = category,
-                Status = GetInitialStatus(installerType, arguments),
+                Status = driver?.Warning ?? GetInitialStatus(installerType, arguments),
                 IconPath = GetIconFromExe(file)
             };
         }
@@ -105,7 +118,6 @@ namespace ODI.Services
                     {
                         ImageSource imageSource = Imaging.CreateBitmapSourceFromHIcon(
                             sysIcon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                        DestroyIcon(sysIcon.Handle);
                         imageSource.Freeze();
                         return imageSource;
                     }
@@ -116,13 +128,12 @@ namespace ODI.Services
             return null;
         }
 
-        private static bool IsSupportedInstallerFile(string filePath)
+        public static bool IsSupportedInstallerFile(string filePath)
         {
             if (string.IsNullOrWhiteSpace(filePath))
                 return false;
 
-            string extension = Path.GetExtension(filePath);
-            return SupportedExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase);
+            return InstallerTypes.FromExtension(filePath) != InstallerTypes.Unknown;
         }
 
         private static string DetectCategory(string installerType)
@@ -149,6 +160,7 @@ namespace ODI.Services
 
         private static string GetInitialStatus(string installerType, string arguments)
         {
+            if (installerType == InstallerTypes.Inf) return "Драйвер · PnPUtil";
             if (installerType == InstallerTypes.Portable)
                 return "Portable: установка не требуется";
 

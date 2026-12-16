@@ -1,13 +1,16 @@
-using System;
+﻿using System;
 using System.Windows.Media;
 using Newtonsoft.Json;
 using ODI.Core;
 
 namespace ODI.Models
 {
+    public enum PackageState { Ready, Installing, Success, Failed, Skipped, Cancelled, RebootRequired }
+
     public class SoftwareItem : ObservableObject
     {
         private bool _isSelected;
+        [JsonIgnore]
         public bool IsSelected
         {
             get => _isSelected;
@@ -50,6 +53,7 @@ namespace ODI.Models
         }
 
         private string _installedVersion;
+        [JsonIgnore]
         public string InstalledVersion
         {
             get => _installedVersion;
@@ -80,7 +84,7 @@ namespace ODI.Models
         public string FilePath { get; set; }
 
         /// <summary>
-        /// Тип установщика (EXE, MSI, INF, InnoSetup, NSIS, InstallShield, Portable, Unknown).
+        /// Формат пакета или движок EXE из InstallerTypes.
         /// Используется для автоматического подбора ключей тихой установки.
         /// </summary>
         private string _installerType;
@@ -112,13 +116,27 @@ namespace ODI.Models
         }
 
         private bool _isMissing;
+        [JsonIgnore]
         public bool IsMissing
         {
             get => _isMissing;
             set { _isMissing = value; OnPropertyChanged(); }
         }
 
+        public bool RequireConfirmation { get; set; }
+        public string Sha256 { get; set; }
+        [JsonIgnore]
+        public PackageState State { get; private set; }
+
+        public void SetState(PackageState state, string message)
+        {
+            State = state;
+            OnPropertyChanged(nameof(State));
+            Status = message;
+        }
+
         private string _status = "Ожидание";
+        [JsonIgnore]
         public string Status
         {
             get => _status;
@@ -133,13 +151,13 @@ namespace ODI.Models
         }
 
         [JsonIgnore]
-        public bool IsSuccess => Status?.Contains("✅") == true;
+        public bool IsSuccess => State == PackageState.Success || State == PackageState.RebootRequired;
 
         [JsonIgnore]
-        public bool IsError => Status?.Contains("❌") == true;
+        public bool IsError => State == PackageState.Failed || IsMissing;
 
         [JsonIgnore]
-        public bool IsInstalling => Status?.Contains("⏳") == true;
+        public bool IsInstalling => State == PackageState.Installing;
 
         public SoftwareItem()
         {

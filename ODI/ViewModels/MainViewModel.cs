@@ -1,4 +1,4 @@
-using ODI.Core;
+﻿using ODI.Core;
 using ODI.Models;
 using ODI.Services;
 using ODI.Views;
@@ -11,7 +11,7 @@ using System.Windows.Input;
 
 namespace ODI.ViewModels
 {
-    public class MainViewModel : ObservableObject
+    public partial class MainViewModel : ObservableObject
     {
         // ────────────────────────────────────────────
         //  МАСТЕР-КАТАЛОГ (все программы)
@@ -176,31 +176,33 @@ namespace ODI.ViewModels
             UserFolders = new ObservableCollection<Profile>();
 
             // Основные команды
-            ScanFolderCommand = new RelayCommand(ExecuteScanFolder);
-            StartDeploymentCommand = new RelayCommand(ExecuteDeployment);
-            RunManualCommand = new RelayCommand(ExecuteRunManual);
-            OpenLocationCommand = new RelayCommand(ExecuteOpenLocation);
-            AddToFolderCommand = new RelayCommand(ExecuteAddToFolder);
-            RemoveFromFolderCommand = new RelayCommand(ExecuteRemoveFromFolder);
-            RelinkFileCommand = new RelayCommand(ExecuteRelinkFile);
-            DeleteFromDbCommand = new RelayCommand(ExecuteDeleteFromDb);
-            AuditDatabaseCommand = new RelayCommand(ExecuteAuditDatabase);
-            ClearMissingFilesCommand = new RelayCommand(ExecuteClearMissingFiles);
+            ScanFolderCommand = Idle(ExecuteScanFolder);
+            StartDeploymentCommand = Idle(ExecuteDeployment);
+            RunManualCommand = Idle(ExecuteRunManual);
+            OpenLocationCommand = Idle(ExecuteOpenLocation);
+            AddToFolderCommand = Idle(ExecuteAddToFolder);
+            RemoveFromFolderCommand = Idle(ExecuteRemoveFromFolder);
+            RelinkFileCommand = Idle(ExecuteRelinkFile);
+            DeleteFromDbCommand = Idle(ExecuteDeleteFromDb);
+            AuditDatabaseCommand = Idle(ExecuteAuditDatabase);
+            ClearMissingFilesCommand = Idle(ExecuteClearMissingFiles);
 
             // Профили
-            SelectMasterFolderCommand = new RelayCommand(ExecuteSelectMasterFolder);
-            CreateFolderCommand = new RelayCommand(ExecuteCreateFolder);
-            DeleteFolderCommand = new RelayCommand(ExecuteDeleteFolder);
-            RenameFolderCommand = new RelayCommand(ExecuteRenameFolder);
-            CloneFolderCommand = new RelayCommand(ExecuteCloneFolder);
+            SelectMasterFolderCommand = Idle(ExecuteSelectMasterFolder);
+            CreateFolderCommand = Idle(ExecuteCreateFolder);
+            DeleteFolderCommand = Idle(ExecuteDeleteFolder);
+            RenameFolderCommand = Idle(ExecuteRenameFolder);
+            CloneFolderCommand = Idle(ExecuteCloneFolder);
 
             // Выбор
-            SelectAllCommand = new RelayCommand(ExecuteSelectAll);
-            DeselectAllCommand = new RelayCommand(ExecuteDeselectAll);
+            SelectAllCommand = Idle(ExecuteSelectAll);
+            DeselectAllCommand = Idle(ExecuteDeselectAll);
 
             // Инспектор
-            OpenInspectorCommand = new RelayCommand(ExecuteOpenInspector);
+            OpenInspectorCommand = Idle(ExecuteOpenInspector);
 
+            DataService.Warning += Warn;
+            InitializeTools();
             LoadDatabaseAsync();
         }
 
@@ -231,26 +233,16 @@ namespace ODI.ViewModels
             SystemLogText = "Готов. Выберите программы для установки.";
 
             // Загружаем иконки в фоне
-            await Task.Run(() =>
+            var snapshot = MasterCatalog.ToList();
+            await RunBusy(async token =>
             {
-                foreach (var item in MasterCatalog.ToList())
+                await RefreshVersions();
+                foreach (var item in snapshot)
                 {
-                    if (System.IO.File.Exists(item.FilePath))
-                    {
-                        var icon = ScannerService.GetIconFromExe(item.FilePath);
-                        System.Windows.Application.Current.Dispatcher.Invoke(() =>
-                        {
-                            item.IconPath = icon;
-                        });
-                    }
-                    else
-                    {
-                        System.Windows.Application.Current.Dispatcher.Invoke(() =>
-                        {
-                            item.IsMissing = true;
-                            item.Status = "Файл не найден";
-                        });
-                    }
+                    token.ThrowIfCancellationRequested();
+                    item.IsMissing = !System.IO.File.Exists(item.FilePath);
+                    if (item.IsMissing) item.Status = "Файл не найден";
+                    else item.IconPath = await Task.Run(() => ScannerService.GetIconFromExe(item.FilePath));
                 }
             });
         }
@@ -433,127 +425,8 @@ namespace ODI.ViewModels
         }
 
         // ────────────────────────────────────────────
-        //  КОМАНДЫ: СКАНИРОВАНИЕ
+        //  КОМАНДЫ: КАТАЛОГ
         // ────────────────────────────────────────────
-
-        private void ExecuteScanFolder(object parameter)
-        {
-            using (var dialog = new System.Windows.Forms.FolderBrowserDialog())
-            {
-                dialog.Description = "Выберите папку с инсталляторами для сканирования";
-                dialog.ShowNewFolderButton = false;
-
-                if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-                {
-                    SelectedFolderTitle = "Сканирование...";
-
-                    var scannedItems = ScannerService.ScanDirectory(dialog.SelectedPath, IncludeSubdirectories);
-
-                    int added = 0;
-                    foreach (var item in scannedItems)
-                    {
-                        // Дубликат определяем по относительному пути (а не абсолютному!)
-                        if (!MasterCatalog.Any(x => x.RelativePath == item.RelativePath))
-                        {
-                            MasterCatalog.Add(item);
-                            added++;
-                        }
-                    }
-
-                    DataService.SaveCatalog(MasterCatalog);
-                    RefreshDisplayList();
-                    SystemLogText = $"Сканирование завершено. Добавлено {added} новых программ (всего: {MasterCatalog.Count}).";
-                }
-            }
-        }
-
-        // ────────────────────────────────────────────
-        //  КОМАНДЫ: РАЗВЁРТЫВАНИЕ (УСТАНОВКА)
-        // ────────────────────────────────────────────
-
-        private async void ExecuteDeployment(object parameter)
-        {
-            var appsToInstall = SoftwareList
-                .Where(x => x.IsSelected && !x.IsMissing)
-                .OrderBy(x => SelectedFolder != null ? SelectedFolder.Entries.First(e => e.SoftwareItemId == x.Id).SortOrder : x.Priority)
-                .ToList();
-
-            if (appsToInstall.Count == 0)
-            {
-                SystemLogText = "Нет выбранных программ для установки.";
-                return;
-            }
-
-            int completed = 0;
-            int successCount = 0;
-            int failCount = 0;
-            int total = appsToInstall.Count;
-            OverallProgress = 0;
-
-            // Начало сессии логирования
-            string logFile = DeployService.StartSession();
-            SystemLogText = $"Начало деплоя ({total} программ). Режим: {(IsSilentMode ? "Тихий" : "Обычный")}. Лог: {System.IO.Path.GetFileName(logFile)}";
-
-            foreach (var app in appsToInstall)
-            {
-                app.Status = "⏳ Установка...";
-                SystemLogText = $"Устанавливается: {app.Name} ({completed + 1} из {total})";
-
-                string overrideArgs = null;
-                if (SelectedFolder != null)
-                {
-                    var entry = SelectedFolder.Entries.FirstOrDefault(e => e.SoftwareItemId == app.Id);
-                    if (entry != null)
-                    {
-                        overrideArgs = entry.OverrideArguments;
-                    }
-                }
-
-                var result = await DeployService.InstallAsync(app, IsSilentMode, overrideArgs);
-
-                if (result.Success)
-                {
-                    app.Status = result.ExitCode == 3010 ? "✅ Успех (нужна перезагрузка)" : "✅ Успешно";
-                    successCount++;
-                }
-                else
-                {
-                    app.Status = $"❌ {result.ErrorMessage}";
-                    failCount++;
-                }
-
-                completed++;
-                OverallProgress = (double)completed / total * 100;
-            }
-
-            // Завершение сессии
-            DeployService.EndSession(total, successCount, failCount);
-            SystemLogText = $"Установка завершена. Успешно: {successCount}, Ошибок: {failCount}. Лог: {System.IO.Path.GetFileName(logFile)}";
-        }
-
-        // ────────────────────────────────────────────
-        //  КОМАНДЫ: КОНТЕКСТНОЕ МЕНЮ
-        // ────────────────────────────────────────────
-
-        private void ExecuteRunManual(object parameter)
-        {
-            if (parameter is SoftwareItem item && System.IO.File.Exists(item.FilePath))
-            {
-                try
-                {
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                    {
-                        FileName = item.FilePath,
-                        UseShellExecute = true
-                    });
-                    SystemLogText = $"Ручной запуск: {item.Name}";
-                }
-                catch (Exception ex)
-                {
-                    SystemLogText = $"Ошибка запуска: {ex.Message}";
-                }
-            }
-        }
 
         private void ExecuteOpenLocation(object parameter)
         {
@@ -602,7 +475,7 @@ namespace ODI.ViewModels
                             profile.Entries.Add(new ProfileEntry
                             {
                                 SoftwareItemId = sw.Id,
-                                SortOrder = profile.Entries.Count
+                                SortOrder = profile.Entries.Select(e => e.SortOrder).DefaultIfEmpty(-1).Max() + 1
                             });
                             totalAdded++;
                         }
@@ -661,21 +534,28 @@ namespace ODI.ViewModels
             }
         }
 
-        private void ExecuteRelinkFile(object parameter)
+        private async void ExecuteRelinkFile(object parameter)
         {
             if (parameter is SoftwareItem item)
             {
                 using (var dialog = new System.Windows.Forms.OpenFileDialog())
                 {
                     dialog.Title = $"Укажите новый путь для: {item.Name}";
-                    dialog.Filter = "Установщики (*.exe;*.msi)|*.exe;*.msi|Все файлы (*.*)|*.*";
+                    dialog.Filter = "Установщики (*.exe;*.msi;*.msp;*.msu;*.inf)|*.exe;*.msi;*.msp;*.msu;*.inf";
 
                     if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
                     {
-                        item.FilePath = dialog.FileName;
+                        var path = dialog.FileName;
+                        if (!ScannerService.IsSupportedInstallerFile(path)) return;
+                        string hash = null;
+                        await RunBusy(async token => hash = await Task.Run(() => ScannerService.Hash(path, token)));
+                        if (hash == null) return;
+                        if (hash != item.Sha256 && !Confirm("Принять новый SHA-256 для " + path + "? Проверьте источник и ключи запуска.")) return;
+                        item.Sha256 = hash;
+                        item.FilePath = path;
                         item.RelativePath = DataService.ToRelativePath(dialog.FileName);
                         item.IsMissing = false;
-                        item.Status = "Связь восстановлена";
+                        item.SetState(PackageState.Ready, "Связь восстановлена");
 
                         item.IconPath = ScannerService.GetIconFromExe(item.FilePath);
 
@@ -771,47 +651,10 @@ namespace ODI.ViewModels
         //  DRAG & DROP
         // ────────────────────────────────────────────
 
-        public void HandleDroppedFiles(string[] files)
+        public async void HandleDroppedFiles(string[] files)
         {
-            int addedCount = 0;
-            foreach (var file in files)
-            {
-                var relativeFile = DataService.ToRelativePath(file);
-                // Если файл уже есть в базе (проверяем по относительному пути), пропускаем
-                if (MasterCatalog.Any(x => string.Equals(x.RelativePath, relativeFile, StringComparison.OrdinalIgnoreCase)))
-                    continue;
-
-                var newItem = ScannerService.ProcessSingleFile(file);
-                if (newItem != null)
-                {
-                    MasterCatalog.Add(newItem);
-                    
-                    // Если выбран конкретный профиль, добавим и в него
-                    if (SelectedFolder != null && !IsShowingAllPrograms)
-                    {
-                        SelectedFolder.Entries.Add(new ProfileEntry
-                        {
-                            SoftwareItemId = newItem.Id,
-                            SortOrder = SelectedFolder.Entries.Count
-                        });
-                    }
-                    
-                    addedCount++;
-                }
-            }
-
-            if (addedCount > 0)
-            {
-                DataService.SaveCatalog(MasterCatalog);
-                DataService.SaveProfiles(UserFolders);
-                RefreshDisplayList();
-                SystemLogText = $"Через Drag & Drop добавлено {addedCount} программ.";
-            }
+            if (!IsBusy) await Scan(null, files, SelectedFolder);
         }
-
-        // ────────────────────────────────────────────
-        //  БАЗА ДАННЫХ (ЦЕЛОСТНОСТЬ)
-        // ────────────────────────────────────────────
 
         private void ExecuteAuditDatabase(object parameter)
         {
@@ -832,7 +675,7 @@ namespace ODI.ViewModels
                     if (item.IsMissing)
                     {
                         item.IsMissing = false;
-                        item.Status = "Ожидание";
+                        item.SetState(PackageState.Ready, "Ожидание");
                     }
                 }
             }
